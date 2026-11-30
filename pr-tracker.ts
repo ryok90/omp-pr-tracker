@@ -267,6 +267,12 @@ export default function prTracker(pi: ExtensionAPI): void {
 	pi.on("session_shutdown", () => {
 		mainSessionSinks.delete(record);
 	});
+	// End of each user turn: re-read title/state so merges or draft flips done meanwhile show up.
+	// Skips non-terminal settles (auto-continuations) and subagents, whose loops end mid-turn.
+	pi.on("agent_end", (event, ctx) => {
+		if (ctx.agent.kind !== "main" || event.willContinue || prs.length === 0) return;
+		void refreshAll();
+	});
 
 	async function prForBranch({ repo, branch }: PushedBranch): Promise<string | undefined> {
 		try {
