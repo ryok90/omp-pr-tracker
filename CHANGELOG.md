@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.1](https://github.com/ryok90/omp-pr-tracker/compare/v1.3.0...v1.3.1) (2026-11-30)
+
+
+### Bug Fixes
+
+* detect pushes whose output hides git's report ([#16](https://github.com/ryok90/omp-pr-tracker/issues/16)) ([c42b1e4](https://github.com/ryok90/omp-pr-tracker/commit/c42b1e428352c63009fbe91cae2e49aa552c550e))
+
 ## [1.3.0](https://github.com/ryok90/omp-pr-tracker/compare/v1.2.2...v1.3.0) (2026-11-30)
 
 
