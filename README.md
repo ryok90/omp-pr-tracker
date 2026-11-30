@@ -5,7 +5,7 @@ An [oh-my-pi (omp)](https://github.com/can1357/oh-my-pi) extension that lists th
 ## What it detects
 
 - **Created PRs**: `gh pr create` (via `bash` or `eval`), and the `github` tool's `pr_create` op (directly or through `write xd://github`).
-- **Pushes**: `git push` output (`To <remote>` + ref lines) on GitHub remotes, resolved to the branch's PR with `gh pr list --head`; and the `github` tool's `pr_push` op.
+- **Pushes**: `git push` output (`To <remote>` + ref lines) on GitHub remotes, resolved to the branch's PR with `gh pr list --head`; and the `github` tool's `pr_push` op. When the output hides that report (`git push -q`, output piped through `grep`/`tail`), the push is found in git's reflog instead, for the repos the command runs in or names by path (`cd <dir>`, `git -C <dir>`, `~/…`, `/…`). A directory held only in a shell variable can't be resolved; use `/prs add` for those.
 - **Subagents**: PRs found by in-process subagents show up in the main session's list.
 
 Tracked PRs are saved as session entries, so they survive resume and rewinds. Each row shows state (`OPEN`, `DRAFT`, `MERGED`, …) in GitHub's colors, and title. Both are refreshed at the end of every agent turn.

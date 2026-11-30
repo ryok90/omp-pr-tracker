@@ -4,10 +4,16 @@
  * Detects PR creation from tool results (`gh pr create` via bash/eval, the `github`
  * tool's `pr_create` op, directly or through `write xd://github`) and pushes (`git push`
  * via bash/eval, resolved to the branch's PR with `gh pr list --head`; the `github` tool's
- * `pr_push` op). Each PR is persisted as a session entry so it survives resume, and shown
+ * `pr_push` op). A push whose report is hidden (`-q`, output filtered through grep/tail) is
+ * found in the `update by push` reflog entries of the repos the command names. Each PR is
+ * persisted as a session entry so it survives resume, and shown
  * in a widget below the editor. `/prs` refreshes title/state from GitHub; `/prs toggle`
  * hides/shows it.
  */
+import { type Dirent, existsSync, statSync } from "node:fs";
+import { readdir, readFile, stat } from "node:fs/promises";
+import { homedir } from "node:os";
+import { join, relative, resolve } from "node:path";
 import type { ExtensionAPI, ExtensionContext, ToolResultEvent } from "@oh-my-pi/pi-coding-agent";
 
 // Name kept from when only created PRs were tracked: existing (and backfilled) sessions use it.
@@ -23,6 +29,10 @@ const PUSH_TARGET = /^To\s+(\S+)/;
 // ` * [new branch]  a -> b`, `   1a2b..3c4d  a -> b`, ` + 1a2b...3c4d a -> b (forced update)`
 const PUSHED_REF = /^\s*[*+ ]?\s*(?:\[new branch\]|[0-9a-f]+\.\.\.?[0-9a-f]+)\s+\S+\s+->\s+(\S+)/;
 const GITHUB_REMOTE = /github\.com[:/]([\w.-]+)\/([\w.-]+?)(?:\.git)?\/?$/;
+// Paths a push command may run in: `cd <dir>`, `git -C <dir>`, and absolute/home/dot-relative tokens.
+const CD_OR_C_DIR = /(?:\bcd|\s-C)\s+(['"]?)([^\s'";|&()<>$`]+)\1/g;
+const PATH_TOKEN = /(?:^|[\s'"=(])((?:~|\.{1,2})?\/[^\s'";|&()<>$`]*)/g;
+const MAX_PUSH_DIRS = 8;
 // GitHub's PR state colors (Primer dark: fgColor-muted, fgColor-open, fgColor-done).
 const GITHUB_DRAFT = "#9198a1";
 const GITHUB_OPEN = "#3fb950";
@@ -122,6 +132,43 @@ function pushedBranches(text: string): PushedBranch[] {
 	return [...found.values()];
 }
 
+function expandDir(raw: string, base: string): string {
+	if (raw === "~" || raw.startsWith("~/")) return join(homedir(), raw.slice(1));
+	return resolve(base, raw);
+}
+
+/** Existing directories a push command names, in order of appearance, capped at MAX_PUSH_DIRS. */
+function pushCandidateDirs(command: string, base: string): string[] {
+	const dirs = new Set<string>([base]);
+	const raws = [...command.matchAll(CD_OR_C_DIR)].map(m => m[2]);
+	raws.push(...[...command.matchAll(PATH_TOKEN)].map(m => m[1]));
+	for (const raw of raws) {
+		if (dirs.size >= MAX_PUSH_DIRS) break;
+		const dir = expandDir(raw, base);
+		if (dirs.has(dir) || !existsSync(dir) || !statSync(dir).isDirectory()) continue;
+		dirs.add(dir);
+	}
+	return [...dirs];
+}
+
+async function reflogFiles(dir: string): Promise<string[]> {
+	const entries: Dirent[] = await readdir(dir, { withFileTypes: true, recursive: true }).catch(() => []);
+	return entries.filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name));
+}
+
+/** True when a reflog holds an `update by push` entry stamped within [since, until] (unix seconds). */
+async function pushedWithin(file: string, since: number, until: number): Promise<boolean> {
+	// Reflogs are append-only: a file last written before the call can't hold its entry.
+	if ((await stat(file)).mtimeMs < since * 1000) return false;
+	for (const line of (await readFile(file, "utf8")).split("\n")) {
+		const tab = line.indexOf("\t");
+		if (tab < 0 || line.slice(tab + 1) !== "update by push") continue;
+		const time = Number(line.slice(0, tab).split(" ").at(-2));
+		if (time >= since && time <= until) return true;
+	}
+	return false;
+}
+
 function loadTrackedPrs(ctx: ExtensionContext): TrackedPr[] {
 	// All entries, not just the active branch: a PR stays open on GitHub after a rewind.
 	const byUrl = new Map<string, TrackedPr>();
@@ -156,6 +203,10 @@ function paintHex(hex: string, text: string): string {
 }
 
 export default function prTracker(pi: ExtensionAPI): void {
+	// Unix second each push call started, keyed by tool call, for the reflog fallback's window.
+	const pushStarts = new Map<string, number>();
+	// repo:branch → PR URL, so later pushes to a tracked branch skip the `gh` lookup.
+	const branchPrs = new Map<string, string>();
 	let prs: TrackedPr[] = [];
 	const metadata = new Map<string, PrMetadata>();
 	let visible = true;
@@ -275,6 +326,9 @@ export default function prTracker(pi: ExtensionAPI): void {
 	});
 
 	async function prForBranch({ repo, branch }: PushedBranch): Promise<string | undefined> {
+		const key = `${repo}:${branch}`;
+		const known = branchPrs.get(key);
+		if (known) return known;
 		try {
 			const result = await pi.exec(
 				"gh",
@@ -285,11 +339,48 @@ export default function prTracker(pi: ExtensionAPI): void {
 				pi.logger.warn("pr-tracker: gh pr list failed", { repo, branch, stderr: result.stderr });
 				return undefined;
 			}
-			return (JSON.parse(result.stdout) as { url: string }[])[0]?.url;
+			const url = (JSON.parse(result.stdout) as { url: string }[])[0]?.url;
+			if (url) branchPrs.set(key, url);
+			return url;
 		} catch (error) {
 			pi.logger.warn("pr-tracker: PR lookup failed", { repo, branch, error: String(error) });
 			return undefined;
 		}
+	}
+
+	/** GitHub branches of `dir`'s repo whose remote-tracking ref a push updated in [since, until]. */
+	async function reflogPushes(dir: string, since: number, until: number): Promise<PushedBranch[]> {
+		const [commonDir, remotes] = await Promise.all([
+			pi.exec("git", ["-C", dir, "rev-parse", "--path-format=absolute", "--git-common-dir"], { timeout: 5_000 }),
+			pi.exec("git", ["-C", dir, "config", "--get-regexp", "^remote\\..*\\.url$"], { timeout: 5_000 }),
+		]);
+		if (commonDir.code !== 0 || remotes.code !== 0) return [];
+		const repos = new Map<string, string>();
+		for (const line of remotes.stdout.split("\n")) {
+			const match = /^remote\.(.+)\.url\s+(\S+)$/.exec(line);
+			const github = match && GITHUB_REMOTE.exec(match[2]);
+			if (github) repos.set(match[1], `${github[1]}/${github[2]}`);
+		}
+		if (repos.size === 0) return [];
+		const logsDir = join(commonDir.stdout.trim(), "logs", "refs", "remotes");
+		const found: PushedBranch[] = [];
+		for (const file of await reflogFiles(logsDir)) {
+			const ref = relative(logsDir, file);
+			const remote = [...repos.keys()].find(name => ref.startsWith(`${name}/`));
+			if (!remote || !(await pushedWithin(file, since, until))) continue;
+			found.push({ repo: repos.get(remote)!, branch: ref.slice(remote.length + 1) });
+		}
+		return found;
+	}
+
+	/** Pushes a command ran without git's report in its output (`-q`, filtered through grep/tail). */
+	async function quietPushes(command: string, base: string, since: number): Promise<PushedBranch[]> {
+		const until = Math.ceil(Date.now() / 1000) + 1;
+		const perDir = await Promise.all(
+			pushCandidateDirs(command, base).map(dir => reflogPushes(dir, since, until).catch(() => [])),
+		);
+		// Worktrees of one repo share its reflogs, so the same push can surface from several dirs.
+		return [...new Map(perDir.flat().map(pushed => [`${pushed.repo}:${pushed.branch}`, pushed])).values()];
 	}
 
 	function deliver(url: string, ctx: ExtensionContext): void {
@@ -297,20 +388,38 @@ export default function prTracker(pi: ExtensionAPI): void {
 		else for (const sink of mainSessionSinks) sink(url);
 	}
 
+	pi.on("tool_call", event => {
+		if (isPushCall(event.toolName, event.input as Record<string, unknown>)) {
+			pushStarts.set(event.toolCallId, Math.floor(Date.now() / 1000) - 1);
+		}
+	});
+
 	pi.on("tool_result", (event, ctx) => {
+		const pushStart = pushStarts.get(event.toolCallId);
+		pushStarts.delete(event.toolCallId);
 		for (const url of createdPrUrls(event)) deliver(url, ctx);
 		if (event.isError) return;
 		if (isPrPushCall(event.toolName, event.input)) {
 			for (const url of new Set(resultText(event).match(PR_URL))) deliver(url, ctx);
 		}
 		if (!isPushCall(event.toolName, event.input)) return;
-		// Lookup runs detached so the tool result isn't held up by `gh`; a push before the PR
+		// Lookups run detached so the tool result isn't held up by `git`/`gh`; a push before the PR
 		// exists finds nothing, and the later `gh pr create` records it instead.
-		for (const pushed of pushedBranches(resultText(event))) {
-			void prForBranch(pushed).then(url => {
-				if (url) deliver(url, ctx);
-			});
+		const lookUp = (branches: PushedBranch[]): void => {
+			for (const pushed of branches) {
+				void prForBranch(pushed).then(url => {
+					if (url) deliver(url, ctx);
+				});
+			}
+		};
+		const reported = pushedBranches(resultText(event));
+		if (reported.length > 0 || pushStart === undefined) {
+			lookUp(reported);
+			return;
 		}
+		const command = String(event.input.command ?? event.input.code ?? "");
+		const base = typeof event.input.cwd === "string" ? expandDir(event.input.cwd, ctx.cwd) : ctx.cwd;
+		void quietPushes(command, base, pushStart).then(lookUp);
 	});
 
 	const SUBCOMMANDS = [
