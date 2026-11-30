@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/ryok90/omp-pr-tracker/compare/v1.2.2...v1.3.0) (2026-11-30)
+
+
+### Features
+
+* refresh tracked PRs at the end of each agent turn ([#14](https://github.com/ryok90/omp-pr-tracker/issues/14)) ([bc82913](https://github.com/ryok90/omp-pr-tracker/commit/bc82913a3f02321f345c1abbf45c3ccf6698c96a)), closes [#13](https://github.com/ryok90/omp-pr-tracker/issues/13)
+
 ## [1.2.2](https://github.com/ryok90/omp-pr-tracker/compare/v1.2.1...v1.2.2) (2026-11-27)
 
 
