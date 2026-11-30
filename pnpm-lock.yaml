@@ -169,6 +169,9 @@ importers:
       '@oh-my-pi/pi-coding-agent':
         specifier: ^19.2.1
         version: 19.2.1
+      '@types/node':
+        specifier: ^22.20.7
+        version: 22.20.7
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -398,6 +401,9 @@ packages:
       yauzl:
         optional: true
 
+  '@types/node@22.20.7':
+    resolution: {integrity: sha512-F/Mcc4pD3YwXQCG50hb8BjB5RmrOere6hge7n2XHf0V8tpkZOVEjwYv9Ql7n0MpMn8Bv7+q12P9w6UHsBm0Sfw==}
+
   ansi-regex@6.6.0:
     resolution: {integrity: sha512-XZ5apbzreCbXSKwPjJstu8R0zOi247w3XYwWxtwBXgpZrCyc1Ka7p9/xY0A9/diMewmHbEKz+FIraWaEWjlN5g==}
     engines: {node: '>=12'}
@@ -489,6 +495,9 @@ packages:
     resolution: {integrity: sha512-jl1vZzPDinLr9eUt3J/t7V6FgNEw9QjvBPdysz9KfQDD41fQrC2Y4vKQdiaUpFT4bXlb1RHhLpp8wtm6M5TgSw==}
     engines: {node: '>=14.17'}
     hasBin: true
+
+  undici-types@6.21.0:
+    resolution: {integrity: sha512-iwDZqg0QAGrg9Rav5H4n0M64c3mkR59cJ6wQp+7C4nI0gsmExaedaYLNO44eT4AtBBwjbTiGPMlt2Md0T9H9JQ==}
 
   webdriver-bidi-protocol@0.4.2:
     resolution: {integrity: sha512-VSV+fzfChirL3e7jay2yUC7B4HQCGtEWEg/MSSQbK+qWbqeGlRLlXTzPpYr3XGUvbpDHumWZBJxgesg4N7dbtA==}
@@ -782,6 +791,10 @@ snapshots:
       modern-tar: 0.7.7
       yargs: 18.2.0
 
+  '@types/node@22.20.7':
+    dependencies:
+      undici-types: 6.21.0
+
   ansi-regex@6.6.0: {}
 
   ansi-styles@6.2.3: {}
@@ -859,6 +872,8 @@ snapshots:
   typed-query-selector@2.12.4: {}
 
   typescript@5.9.3: {}
+
+  undici-types@6.21.0: {}
 
   webdriver-bidi-protocol@0.4.2: {}
 

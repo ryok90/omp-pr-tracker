@@ -33,6 +33,7 @@
 	},
 	"devDependencies": {
 		"@oh-my-pi/pi-coding-agent": "^19.2.1",
+		"@types/node": "^22.20.7",
 		"typescript": "^5.9.3"
 	}
 }
